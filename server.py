@@ -19,6 +19,8 @@ import os
 from typing import Optional
 from dotenv import load_dotenv
 from fastmcp import FastMCP
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse
 
 load_dotenv()  # charge un fichier .env local si présent ; ignoré si absent
 
@@ -27,15 +29,18 @@ import judilibre_client as judilibre
 import bofip_client as bofip
 import eurlex_client as eurlex
 import hudoc_client as hudoc
+import eurlex_ws_client as eurlex_ws
+from texte_utils import html_en_texte, extraire_article, paginer
 import formatters as fmt
 
 mcp = FastMCP(
     name="legimcp",
     instructions=(
-        "Serveur MCP donnant accès à trois sources juridiques françaises : "
+        "Serveur MCP donnant accès à des sources juridiques françaises et européennes : "
         "Légifrance (lois, codes, jurisprudence, conventions collectives), "
         "Judilibre (décisions de la Cour de cassation et cours d'appel), "
-        "et le BOFiP (doctrine fiscale de la DGFiP)."
+        "le BOFiP (doctrine fiscale de la DGFiP), le droit de l'Union européenne "
+        "(EUR-Lex, CJUE) et la jurisprudence de la Cour européenne des droits de l'homme."
     ),
 )
 
@@ -348,28 +353,155 @@ async def get_arret_cjue(celex: str) -> str:
 # ═══════════════════════════ CEDH (HUDOC) ═══════════════════════════
 
 @mcp.tool()
-async def rechercher_cedh(query: str, page_size: int = 10) -> str:
+async def rechercher_cedh(query: str, page_size: int = 10, langue: str = "fr") -> str:
     """
     Recherche plein texte dans les arrêts et décisions de la Cour
     européenne des droits de l'homme (CEDH) via HUDOC.
 
     Args:
-        query: termes de recherche.
+        query: mots-clés ; mettre les expressions exactes entre guillemets.
         page_size: nombre de résultats (défaut 10, max 50).
+        langue: "fr" (défaut), "en", ou "" pour toutes les langues.
 
     Exemple:
         - rechercher_cedh("droit au respect de la vie privée")
     """
     page_size = max(1, min(page_size, 50))
     try:
-        response = await hudoc.search_decisions(query, start=0, length=page_size)
+        response = await hudoc.search_decisions(query, start=0, length=page_size, langue=langue)
         return fmt.format_hudoc_results(response)
     except hudoc.HudocAPIError as e:
         return f"Erreur : {e}"
 
 
+# ═══════════════════════════ TEXTE INTÉGRAL, LIENS, VEILLE ═══════════════════════════
+
+@mcp.tool()
+async def get_texte_integral_ue(celex: str, article: str = "", debut: int = 0, langue: str = "fr") -> str:
+    """
+    Texte intégral d'un acte de l'UE ou d'un arrêt de la CJUE.
+
+    Args:
+        celex: numéro CELEX (ex: "32016R0679", "62019CJ0311").
+        article: numéro d'article pour ne lire que celui-ci (ex: "17").
+        debut: position de départ pour lire la suite d'un texte long.
+        langue: "fr" (défaut) ou "en".
+    """
+    try:
+        texte = html_en_texte(await eurlex.get_full_text_html(celex, langue))
+    except eurlex.EurlexAPIError as e:
+        return f"Erreur : {e}"
+    if article:
+        extrait = extraire_article(texte, article)
+        if extrait is None:
+            return f"Article {article} introuvable dans {celex}. Rappelez l'outil sans 'article'."
+        return paginer(extrait, debut)
+    return paginer(texte, debut)
+
+
+@mcp.tool()
+async def get_liens_ue(celex: str, inclure_citations: bool = False) -> str:
+    """
+    Liens d'un texte de l'UE : modifications, abrogations, rectificatifs, bases
+    juridiques, versions consolidées, arrêts interprétatifs.
+
+    Args:
+        celex: numéro CELEX.
+        inclure_citations: ajouter les textes cités et citants (liste longue).
+    """
+    try:
+        liens = await eurlex.get_relations(celex, inclure_citations)
+    except eurlex.EurlexAPIError as e:
+        return f"Erreur : {e}"
+    return fmt.format_liens_ue(celex, liens)
+
+
+@mcp.tool()
+async def nouveautes_ue(depuis: str, jurisprudence: bool = False, page_size: int = 20) -> str:
+    """
+    Veille UE : textes (ou arrêts CJUE) datés à partir d'un jour donné.
+
+    Args:
+        depuis: date AAAA-MM-JJ.
+        jurisprudence: True pour la CJUE, False pour la législation.
+        page_size: nombre de résultats (défaut 20, max 100).
+    """
+    try:
+        response = await eurlex.get_recent(depuis, jurisprudence, max(1, min(page_size, 100)))
+    except eurlex.EurlexAPIError as e:
+        return f"Erreur : {e}"
+    return fmt.format_eurlex_results(response, "nouveautés UE")
+
+
+@mcp.tool()
+async def rechercher_texte_integral_ue(query: str, page: int = 1, page_size: int = 10, langue: str = "fr") -> str:
+    """
+    Recherche dans le CONTENU des textes de l'UE (webservice EUR-Lex, identifiants requis).
+
+    Args:
+        query: mots-clés (expressions exactes entre guillemets) ou requête experte
+            EUR-Lex, ex: TI ~ "intelligence artificielle" AND DD >= 01/01/2024
+        page: numéro de page.
+        page_size: résultats par page (défaut 10, max 100).
+        langue: "fr" (défaut) ou "en".
+    """
+    try:
+        return await eurlex_ws.rechercher(query, max(1, page), max(1, min(page_size, 100)), langue)
+    except eurlex_ws.EurlexWSError as e:
+        return f"Erreur : {e}"
+
+
+@mcp.tool()
+async def get_arret_cedh(itemid: str, debut: int = 0) -> str:
+    """
+    Texte intégral d'un arrêt ou d'une décision CEDH.
+
+    Args:
+        itemid: identifiant HUDOC (ex: "001-210884"), donné par rechercher_cedh().
+        debut: position de départ pour lire la suite d'un texte long.
+    """
+    try:
+        html = await hudoc.get_body_html(itemid)
+    except hudoc.HudocAPIError as e:
+        return f"Erreur : {e}"
+    return paginer(html_en_texte(html), debut) + "\n\n© ECHR-CEDH (source : HUDOC)"
+
+
+@mcp.tool()
+async def nouveautes_cedh(depuis: str, query: str = "", page_size: int = 20, langue: str = "fr") -> str:
+    """
+    Veille CEDH : arrêts et décisions rendus à partir d'un jour donné.
+
+    Args:
+        depuis: date AAAA-MM-JJ.
+        query: mots-clés facultatifs pour filtrer.
+        page_size: nombre de résultats (défaut 20, max 50).
+        langue: "fr" (défaut), "en", ou "" pour toutes les langues.
+    """
+    try:
+        response = await hudoc.get_recent(depuis, query, max(1, min(page_size, 50)), langue)
+    except hudoc.HudocAPIError as e:
+        return f"Erreur : {e}"
+    return fmt.format_hudoc_results(response)
+
+
 # ═══════════════════════════ POINT D'ENTRÉE ═══════════════════════════
+
+def chemin_mcp() -> str:
+    """Chemin du serveur : /mcp, ou /<secret>/mcp si MCP_PATH_SECRET est défini."""
+    secret = os.environ.get("MCP_PATH_SECRET", "").strip().strip("/")
+    if not secret:
+        return "/mcp"
+    if len(secret) < 24:
+        raise SystemExit("MCP_PATH_SECRET trop court : 24 caractères au minimum.")
+    return f"/{secret}/mcp"
+
+
+@mcp.custom_route("/", methods=["GET"])
+async def sante(request: Request) -> PlainTextResponse:
+    return PlainTextResponse("ok")
+
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
-    mcp.run(transport="http", host="0.0.0.0", port=port)
+    mcp.run(transport="http", host="0.0.0.0", port=port, path=chemin_mcp())
