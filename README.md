@@ -4,7 +4,7 @@ Serveur MCP (Model Context Protocol) donnant à Claude un accès direct à six s
 
 ## Comment ça marche
 
-Ce projet expose 13 **outils** que Claude peut appeler pendant une conversation, un peu comme des fonctions à sa disposition. Chaque outil interroge une API juridique officielle, puis reformate la réponse en texte lisible avant de la renvoyer à Claude.
+Ce projet expose 19 **outils** que Claude peut appeler pendant une conversation, un peu comme des fonctions à sa disposition. Chaque outil interroge une API juridique officielle, puis reformate la réponse en texte lisible avant de la renvoyer à Claude.
 
 ```
 Vous posez une question
@@ -37,7 +37,7 @@ Le serveur tourne en continu sur [Render](https://render.com), un hébergeur clo
 
 **PISTE** est le portail officiel de l'État français qui centralise l'accès à plusieurs API juridiques (Légifrance, Judilibre). Une seule paire d'identifiants (`Client ID` / `Client Secret`, de type OAuth2) donne accès aux deux.
 
-## Les 13 outils
+## Les 19 outils
 
 **Légifrance**
 - `rechercher_legifrance(query, fond, page, page_size)` — recherche par mots-clés dans un fonds documentaire (lois, codes, CNIL, jurisprudence administrative...)
@@ -64,11 +64,28 @@ Le serveur tourne en continu sur [Render](https://render.com), un hébergeur clo
 **CEDH**
 - `rechercher_cedh(query, page_size)` — recherche plein texte dans les arrêts et décisions
 
+**Ajouts UE et CEDH**
+- `get_texte_integral_ue(celex, article, debut, langue)` — texte intégral d'un acte ou d'un arrêt CJUE, ou d'un seul article
+- `get_liens_ue(celex, inclure_citations)` — modifications, abrogations, consolidations, arrêts interprétatifs
+- `nouveautes_ue(depuis, jurisprudence, page_size)` — veille UE
+- `rechercher_texte_integral_ue(query, page, page_size, langue)` — recherche dans le contenu (webservice EUR-Lex)
+- `get_arret_cedh(itemid, debut)` — texte intégral CEDH
+- `nouveautes_cedh(depuis, query, page_size, langue)` — veille CEDH
+
+## Variables d'environnement facultatives
+
+| Variable | Rôle |
+|---|---|
+| `EURLEX_WS_USERNAME`, `EURLEX_WS_PASSWORD` | Webservice EUR-Lex ([inscription](https://eur-lex.europa.eu/protected/web-service-registration.html)) |
+| `MCP_PATH_SECRET` | 24 caractères aléatoires au minimum : l'adresse devient `/<secret>/mcp`. Sans lui, le serveur est ouvert à tous. |
+
+Cette adresse secrète est une protection simple : ne la partagez pas. Pour un usage à plusieurs, préférez une authentification OAuth.
+
 ## Architecture du code
 
 ```
 legimcp/
-├── server.py              → point d'entrée, déclare les 13 outils exposés à Claude
+├── server.py              → point d'entrée, déclare les 19 outils exposés à Claude
 ├── piste_auth.py          → authentification OAuth2 partagée (Légifrance + Judilibre)
 ├── legifrance_client.py   → appels HTTP à l'API Légifrance
 ├── judilibre_client.py    → appels HTTP à l'API Judilibre

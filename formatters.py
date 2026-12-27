@@ -223,6 +223,18 @@ def format_eurlex_results(response: dict, source_label: str) -> str:
     return "\n".join(lines)
 
 
+def format_liens_ue(celex: str, liens: list) -> str:
+    if not liens:
+        return f"Aucun lien trouvé pour {celex} (vérifiez le numéro CELEX)."
+    groupes: dict = {}
+    for libelle, autre in liens:
+        groupes.setdefault(libelle, []).append(autre)
+    lignes = [f"Liens du texte {celex} (100 au plus par sens)\n{'=' * 60}"]
+    for libelle, autres in groupes.items():
+        lignes.append(f"\n{celex} {libelle} ({len(autres)}) :\n  " + ", ".join(autres))
+    return "\n".join(lignes)
+
+
 # ─────────────────────────── HUDOC (CEDH) ───────────────────────────
 
 def format_hudoc_results(response: dict) -> str:
@@ -252,6 +264,7 @@ def format_hudoc_results(response: dict) -> str:
         if date:
             lines.append(f"  Date : {date}")
         if itemid:
+            lines.append(f"  Identifiant : {itemid}")
             lines.append(f"  Lien officiel : https://hudoc.echr.coe.int/eng?i={itemid}")
     return "\n".join(lines)
 

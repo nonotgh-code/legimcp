@@ -17,4 +17,13 @@ services:
         sync: false
       - key: PISTE_CLIENT_SECRET
         sync: false
+      # Webservice EUR-Lex (recherche dans le contenu des textes)
+      - key: EURLEX_WS_USERNAME
+        sync: false
+      - key: EURLEX_WS_PASSWORD
+        sync: false
+      # Chaîne aléatoire d'au moins 24 caractères : l'adresse du serveur
+      # devient https://.../<secret>/mcp
+      - key: MCP_PATH_SECRET
+        sync: false
     healthCheckPath: /
